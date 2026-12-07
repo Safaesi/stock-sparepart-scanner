@@ -76,9 +76,13 @@ function api(action,extra,overridePin){
  });
 }
 window.addEventListener('message',event=>{
- if(event.source!==frame.contentWindow)return;
- const data=event.data||{};if(data.type!=='STOCK_API_RESPONSE'||!data.requestId)return;
- const task=pending.get(data.requestId);if(!task)return;clearTimeout(task.timer);pending.delete(data.requestId);
+ // Respons hanya diterima dari domain web app Apps Script.
+ if(!/^https:\\/\\/(script\\.google\\.com|script\\.googleusercontent\\.com)$/.test(event.origin))return;
+ const data=event.data||{};
+ if(data.type!=='STOCK_API_RESPONSE'||!data.requestId)return;
+ // requestId acak harus cocok dengan permintaan yang sedang menunggu.
+ const task=pending.get(data.requestId);if(!task)return;
+ clearTimeout(task.timer);pending.delete(data.requestId);
  data.ok?task.resolve(data.data):task.reject(new Error(data.error||'Permintaan API gagal.'));
 });
 function status(text,on){$('topStatus').textContent=text;$('topStatus').classList.toggle('on',!!on)}
