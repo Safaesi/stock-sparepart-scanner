@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#17243a">
+  <title>Stock Sparepart Scanner</title>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <style>
+    :root{font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;color:#17243a;background:#f3f6fa}
+    *{box-sizing:border-box}
+    body{margin:0;padding:20px 14px 36px}
+    .app{max-width:560px;margin:0 auto}
+    header{background:#17243a;color:white;padding:22px;border-radius:20px;margin-bottom:14px}
+    .eyebrow{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#bdcbe0;font-weight:800}
+    h1{font-size:22px;margin:5px 0}
+    header p{font-size:13px;line-height:1.5;color:#d1dbea;margin:8px 0 0}
+    .card{background:white;border:1px solid #e3e9f1;border-radius:18px;padding:16px;margin-bottom:14px;box-shadow:0 8px 25px #17243a0b}
+    .card h2{font-size:15px;margin:0 0 5px}
+    .muted{color:#718096;font-size:12px;line-height:1.5}
+    #reader{width:100%;overflow:hidden;border-radius:14px;margin-top:14px;background:#0d1727;min-height:220px}
+    #reader video{object-fit:cover!important}
+    #reader__dashboard_section_csr{display:none!important}
+    button{width:100%;border:0;border-radius:12px;padding:14px 16px;margin-top:10px;font-size:14px;font-weight:800;cursor:pointer}
+    button:disabled{opacity:.55;cursor:not-allowed}
+    .primary{background:#17243a;color:white}
+    .secondary{background:#eaf0f7;color:#17243a}
+    .result{display:none;white-space:pre-line;overflow-wrap:anywhere;padding:15px;border-radius:14px;margin-top:14px;font-size:14px;line-height:1.6;font-weight:650}
+    .ok{display:block;background:#e8f7ef;color:#137644}
+    .bad{display:block;background:#fff0f1;color:#bd2f40}
+    .warn{display:block;background:#fff6df;color:#8e5a04}
+    .status{font-size:12px;color:#728096;margin-top:12px;text-align:center}
+    .manual{display:flex;gap:8px;margin-top:13px}
+    input{min-width:0;flex:1;border:1px solid #dce3ed;border-radius:11px;padding:0 12px;font-size:16px}
+    .manual button{width:104px;flex:0 0 104px;margin:0}
+    .foot{font-size:11px;color:#8792a3;text-align:center;line-height:1.5;margin:10px}
+  </style>
+</head>
+<body>
+  <main class="app">
+    <header>
+      <div class="eyebrow">Inventory Control</div>
+      <h1>📦 Stock Sparepart Scanner</h1>
+      <p>Gunakan kamera belakang HP untuk membaca barcode. Hasilnya akan dikirim ke aplikasi stock opname.</p>
+    </header>
+
+    <section class="card">
+      <h2>📷 Kamera barcode</h2>
+      <div class="muted">Posisikan barcode di dalam area kamera. Satu pemindaian dihitung sebagai satu unit.</div>
+      <div id="reader"></div>
+      <button id="startBtn" class="primary" type="button">AKTIFKAN KAMERA</button>
+      <button id="stopBtn" class="secondary" type="button" disabled>MATIKAN KAMERA</button>
+      <div class="manual">
+        <input id="manualCode" type="text" inputmode="text" autocomplete="off" placeholder="Atau ketik barcode…">
+        <button id="manualBtn" class="secondary" type="button">KIRIM</button>
+      </div>
+      <div id="result" class="result" role="status" aria-live="polite"></div>
+      <button id="nextBtn" class="primary" type="button" hidden>SCAN BERIKUTNYA</button>
+      <div id="status" class="status">Menunggu kamera diaktifkan.</div>
+    </section>
+
+    <div class="foot">Jangan tutup tab aplikasi utama selama proses scan. Hasil akan dikirim kembali ke aplikasi Google Apps Script.</div>
+  </main>
+
+<script>
+(function(){
+  const $ = id => document.getElementById(id);
+  const resultBox = $('result');
+  const statusBox = $('status');
+  let scanner = null;
+  let running = false;
+  let locked = false;
+  let busy = false;
+
+  const formats = [
+    Html5QrcodeSupportedFormats.CODE_128,
+    Html5QrcodeSupportedFormats.CODE_39,
+    Html5QrcodeSupportedFormats.CODE_93,
+    Html5QrcodeSupportedFormats.EAN_13,
+    Html5QrcodeSupportedFormats.EAN_8,
+    Html5QrcodeSupportedFormats.UPC_A,
+    Html5QrcodeSupportedFormats.UPC_E,
+    Html5QrcodeSupportedFormats.ITF,
+    Html5QrcodeSupportedFormats.CODABAR,
+    Html5QrcodeSupportedFormats.QR_CODE,
+    Html5QrcodeSupportedFormats.DATA_MATRIX,
+    Html5QrcodeSupportedFormats.PDF_417
+  ];
+
+  function show(text, cls){
+    resultBox.className = 'result ' + cls;
+    resultBox.textContent = text;
+  }
+
+  function parentAvailable(){
+    if (!window.opener || window.opener.closed) {
+      show('Tab aplikasi utama tidak ditemukan. Buka halaman scanner melalui tombol AKTIFKAN KAMERA di aplikasi Apps Script.', 'warn');
+      return false;
+    }
+    return true;
+  }
+
+  async function startCamera(){
+    if (running || busy || locked) return;
+
+    if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      show('Browser tidak memberikan akses kamera. Pastikan alamat menggunakan HTTPS dan buka dengan Chrome.', 'warn');
+      return;
+    }
+    if (!parentAvailable()) return;
+
+    try {
+      $('startBtn').disabled = true;
+      $('nextBtn').hidden = true;
+      statusBox.textContent = 'Mencari kamera belakang…';
+      if (!scanner) scanner = new Html5Qrcode('reader', {formatsToSupport:formats, verbose:false});
+
+      let cameras = await Html5Qrcode.getCameras();
+      if (!cameras || !cameras.length) throw new Error('Kamera tidak ditemukan atau sedang digunakan aplikasi lain.');
+
+      const back = cameras.find(c => /back|rear|environment|belakang/i.test(c.label));
+      const cameraId = back ? back.id : cameras[cameras.length - 1].id;
+
+      await scanner.start(
+        cameraId,
+        {fps:10, qrbox:(w,h)=>({width:Math.min(420,Math.floor(w*.9)),height:Math.min(180,Math.floor(h*.42))})},
+        decoded => onDetected(decoded),
+        () => {}
+      );
+
+      running = true;
+      $('stopBtn').disabled = false;
+      $('startBtn').hidden = true;
+      statusBox.textContent = 'Kamera aktif. Arahkan barcode ke area pemindaian.';
+      show('Kamera aktif. Siap membaca barcode.', 'ok');
+    } catch(err) {
+      running = false;
+      $('startBtn').disabled = false;
+      $('startBtn').hidden = false;
+      statusBox.textContent = 'Kamera belum aktif.';
+      show('Gagal membuka kamera: ' + (err && err.message ? err.message : String(err)), 'warn');
+    }
+  }
+
+  async function stopCamera(){
+    if (running && scanner) {
+      try { await scanner.stop(); } catch(e) {}
+    }
+    running = false;
+    $('stopBtn').disabled = true;
+  }
+
+  async function onDetected(text){
+    if (locked || busy) return;
+    const barcode = String(text || '').trim();
+    if (!barcode) return;
+    locked = true;
+    await stopCamera();
+    sendBarcode(barcode);
+  }
+
+  function sendBarcode(barcode){
+    if (busy) return;
+    if (!parentAvailable()) {
+      locked = false;
+      return;
+    }
+    busy = true;
+    $('startBtn').disabled = true;
+    $('manualCode').value = barcode;
+    statusBox.textContent = 'Mengirim barcode ke aplikasi utama…';
+    show('Barcode terbaca: ' + barcode + '\nMenunggu hasil pencocokan dengan MASTER STOK…', 'warn');
+    window.opener.postMessage({type:'BARCODE_SCANNED', barcode:barcode}, '*');
+  }
+
+  function nextScan(){
+    locked = false;
+    busy = false;
+    resultBox.className = 'result';
+    resultBox.textContent = '';
+    $('manualCode').value = '';
+    $('nextBtn').hidden = true;
+    $('startBtn').hidden = false;
+    $('startBtn').disabled = false;
+    startCamera();
+  }
+
+  $('startBtn').addEventListener('click', startCamera);
+  $('stopBtn').addEventListener('click', stopCamera);
+  $('nextBtn').addEventListener('click', nextScan);
+  $('manualBtn').addEventListener('click', ()=>{
+    const code = $('manualCode').value.trim();
+    if (!code) { show('Masukkan barcode terlebih dahulu.', 'warn'); return; }
+    if (!locked && !busy) {
+      locked = true;
+      stopCamera().finally(()=>sendBarcode(code));
+    }
+  });
+  $('manualCode').addEventListener('keydown', e=>{
+    if (e.key === 'Enter') $('manualBtn').click();
+  });
+
+  window.addEventListener('message', event=>{
+    if (event.source !== window.opener) return;
+    if (event.origin !== 'https://script.google.com' &&
+        event.origin !== 'https://script.googleusercontent.com') return;
+
+    const data = event.data || {};
+    if (data.type !== 'SCAN_RESULT') return;
+
+    const r = data.result || {};
+    busy = false;
+    locked = true;
+    $('startBtn').hidden = true;
+    $('nextBtn').hidden = false;
+
+    if (r.success && r.status === 'MATCH') {
+      show('✓ BARCODE COCOK\nBarcode: ' + (r.barcode || '') +
+        '\nPart: ' + (r.partName || '-') +
+        '\nJumlah scan: ' + (r.counted ?? 0), 'ok');
+      statusBox.textContent = 'Tersimpan di MASTER STOK.';
+    } else if (r.success && r.status === 'FREE') {
+      show('✕ BARCODE TIDAK COCOK\nBarcode: ' + (r.barcode || '') +
+        '\nLokasi: STOK BEBAS' +
+        '\nJumlah scan: ' + (r.counted ?? 0), 'bad');
+      statusBox.textContent = 'Tersimpan di STOK BEBAS.';
+    } else {
+      show('⚠ SCAN BELUM TERSIMPAN\n' + (r.message || 'Periksa koneksi dan data.'), 'warn');
+      statusBox.textContent = 'Perlu pemeriksaan.';
+    }
+  });
+
+  window.addEventListener('pagehide', ()=>{
+    if (running && scanner) scanner.stop().catch(()=>{});
+  });
+})();
+</script>
+</body>
+</html>
