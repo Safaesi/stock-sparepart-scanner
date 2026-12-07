@@ -194,7 +194,7 @@ function freeStock_() {
 
 function responsePage_(obj) {
   const json=JSON.stringify(obj).replace(/</g,'\\u003c').replace(/>/g,'\\u003e').replace(/&/g,'\\u0026');
-  const html='<!doctype html><html><head><meta charset="utf-8"></head><body><script>parent.postMessage('+json+',"*");</script></body></html>';
+  const html='<!doctype html><html><head><meta charset="utf-8"></head><body><script>(function(){var r='+json+';try{window.top.postMessage(r,"*");}catch(e){try{window.parent.postMessage(r,"*");}catch(ignore){}}})();</script></body></html>';
   return HtmlService.createHtmlOutput(html).setTitle('Stock API').setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }
 function getSS_(){const id=PropertiesService.getScriptProperties().getProperty(CFG.SPREADSHEET_ID);if(!id)throw new Error('Spreadsheet belum terhubung. Jalankan setupStockApp() terlebih dahulu.');return SpreadsheetApp.openById(id);}
